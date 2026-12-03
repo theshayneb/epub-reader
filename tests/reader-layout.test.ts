@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS } from "../src/defaults";
-import { applyReflowableLayout, resolveContentWidth, resolveViewportWidth, resolveWidthMode } from "../src/reader-layout";
+import { applyReflowableLayout, coveredBottom, resolveContentWidth, resolveViewportWidth, resolveWidthMode } from "../src/reader-layout";
 
 describe("reflowable reader layout", () => {
   it("uses a centered single page in wide paginated views", () => {
@@ -45,5 +45,19 @@ describe("reflowable reader layout", () => {
     expect(resolveWidthMode({ ...DEFAULT_SETTINGS, widthMode: "wide" }, 1000)).toEqual({ contentWidth: 920, pageMargin: 40 });
     expect(resolveWidthMode({ ...DEFAULT_SETTINGS, widthMode: "full" }, 1000)).toEqual({ contentWidth: 1000, pageMargin: 24 });
     expect(resolveWidthMode({ ...DEFAULT_SETTINGS, widthMode: "edge" }, 1000)).toEqual({ contentWidth: 1000, pageMargin: 0 });
+  });
+});
+
+describe("Obsidian mobile's floating navigation bar", () => {
+  const reader = { top: 0, bottom: 900, left: 0, right: 400 };
+  it("measures how much of the reader's bottom it covers", () => {
+    expect(coveredBottom(reader, { top: 820, bottom: 880, left: 40, right: 360 })).toBe(80);
+    expect(coveredBottom(reader, { top: 840, bottom: 900, left: 0, right: 400 })).toBe(60);
+  });
+  it("is 0 without a bar, for a hidden bar, or for one beside or below the reader", () => {
+    expect(coveredBottom(reader, null)).toBe(0);
+    expect(coveredBottom(reader, { top: 0, bottom: 0, left: 0, right: 0 })).toBe(0);
+    expect(coveredBottom(reader, { top: 820, bottom: 880, left: 400, right: 700 })).toBe(0);
+    expect(coveredBottom(reader, { top: 900, bottom: 960, left: 0, right: 400 })).toBe(0);
   });
 });

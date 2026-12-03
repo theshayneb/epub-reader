@@ -18,7 +18,10 @@
   --omni-radius-control: var(--radius-s);
   --omni-radius-card: var(--radius-m);
   --omni-touch-target: 44px;
-  --omni-safe-bottom: env(safe-area-inset-bottom, 0px);
+  /* The part of the reader Obsidian mobile's floating navigation bar covers (measured by the view). The
+     reader ends above it, so the system's own safe area under that bar no longer needs room. */
+  --omni-navbar-inset: 0px;
+  --omni-safe-bottom: max(0px, calc(env(safe-area-inset-bottom, 0px) - var(--omni-navbar-inset)));
   position: relative;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -3748,4 +3751,10 @@ body.is-mobile .omni-book-reader-card-note {
   .omni-book-reader-sidebar-header .omni-book-reader-icon-button:not(#omni-book-reader-look) {
     min-width: 44px;
   }
+}
+
+/* Keep the reader, its bottom controls included, above Obsidian mobile's floating navigation bar. */
+body.is-mobile .omni-book-reader {
+  box-sizing: border-box;
+  padding-bottom: var(--omni-navbar-inset);
 }

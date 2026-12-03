@@ -63,3 +63,21 @@ export function applyReflowableLayout(
   renderer.setAttribute("max-column-count", "1");
   renderer.setStyles?.(buildPublicationCss(settings));
 }
+
+interface Box {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
+/**
+ * How far a bar floating over the bottom of the screen (Obsidian mobile's navigation bar) covers the
+ * reader, in pixels: 0 when there is no bar, it is hidden, or it does not overlap the reader.
+ */
+export function coveredBottom(reader: Box, bar: Box | null): number {
+  if (!bar || bar.bottom <= bar.top || bar.right <= bar.left) return 0;
+  if (bar.right <= reader.left || bar.left >= reader.right) return 0;
+  if (bar.top >= reader.bottom || bar.bottom <= reader.top) return 0;
+  return Math.max(0, Math.round(reader.bottom - bar.top));
+}

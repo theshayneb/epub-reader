@@ -32,7 +32,7 @@ import { clearInlinedResourceCache } from "./foliate-blob-markup-normalizer";
 import { addDeviceReadingTime, markHighlightEdited, recordBookmarkDeletion, recordHighlightDeletion, setCompletion } from "./edit-records";
 import { installFoliateCustomElementGuard } from "./foliate-custom-element-guard";
 import { extensionForBlob, safeFileName, saveBlobToVault, sourceToBlob } from "./media-utils";
-import { applyReflowableLayout, resolveViewportWidth } from "./reader-layout";
+import { applyReflowableLayout, coveredBottom, resolveViewportWidth } from "./reader-layout";
 import { ReaderUiState } from "./reader-ui-state";
 import {
   decideSelectionPageTurn,
@@ -645,7 +645,24 @@ export class OmniBookReaderView extends FileView {
     this.rootEl = null;
   }
 
+  /**
+   * Keeps the reader's bottom controls above Obsidian mobile's navigation bar, which floats over the
+   * bottom of the view: measures how much of the reader it covers into `--omni-navbar-inset`.
+   */
+  private updateBottomInset(): void {
+    const root = this.rootEl;
+    if (!root) return;
+    let inset = 0;
+    if (Platform.isMobile) {
+      const bar = document.querySelector<HTMLElement>(".mobile-navbar");
+      const visible = bar && bar.isShown() && window.getComputedStyle(bar).visibility !== "hidden";
+      inset = coveredBottom(root.getBoundingClientRect(), visible ? bar.getBoundingClientRect() : null);
+    }
+    root.setCssProps({ "--omni-navbar-inset": `${inset}px` });
+  }
+
   applySettings(): void {
+    this.updateBottomInset();
     const settings = this.plugin.getReaderSettings();
     this.rootEl?.setAttribute("data-reader-theme", settings.theme);
     this.rootEl?.setAttribute("data-width-mode", settings.widthMode);
@@ -938,6 +955,7 @@ export class OmniBookReaderView extends FileView {
       });
     });
     this.layoutObserver.observe(readingArea);
+    this.registerDomEvent(window, "resize", () => this.updateBottomInset());
     this.setSidebarOpen(this.sidebarOpen);
     this.activateTab(this.activeTab);
     this.applySettings();
