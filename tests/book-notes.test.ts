@@ -124,6 +124,24 @@ describe("book notes on the background device", () => {
     updater.stop();
   });
 
+  it("never writes an older page over the Progress the reading device just wrote", async () => {
+    const { files, store, updater } = await setup("# Dune\n", true);
+    const state = store.ensureBook(BOOK, { size: 1, mtime: 1 });
+    state.position = { cfi: "epubcfi(/6/2!/4/2:0)", fraction: 0.5, updatedAt: 10, page: "42" };
+    updater.start();
+    await updater.updateNow();
+    expect(files.get(NOTE)).toContain("Progress: 42");
+    // The phone read on and wrote Progress itself; its sync file has not arrived here yet.
+    files.set(NOTE, (files.get(NOTE) ?? "").replace("Progress: 42", "Progress: 57"));
+    await updater.updateNow();
+    expect(files.get(NOTE)).toContain("Progress: 57");
+    // Its newer position arrives: the note follows it.
+    state.position = { cfi: "epubcfi(/6/2!/4/2:1)", fraction: 0.6, updatedAt: 20, page: "58" };
+    await updater.updateNow();
+    expect(files.get(NOTE)).toContain("Progress: 58");
+    updater.stop();
+  });
+
   it("never writes on a device without background tasks", async () => {
     vi.useFakeTimers();
     const { writes, store, updater } = await setup("# Dune\n", false);

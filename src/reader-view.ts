@@ -161,6 +161,8 @@ export interface ReaderPluginHost extends SettingsHost {
   chooseHeadingOrder(state: BookState, confirmText: string): Promise<HighlightColor[] | null | undefined>;
   /** Writes this device's pending reading data to its sync file now. */
   flushReadingSync(): Promise<void>;
+  /** Sets the book note's `Progress` to the page read on this device (when it differs). */
+  recordReadingProgress(sourceFile: TFile, page: string): Promise<void>;
   findBookNote(sourceFile: TFile): TFile | null;
 }
 
@@ -169,6 +171,9 @@ export interface ReaderPluginHost extends SettingsHost {
  * doing it while the next chapter loads. Closing the book still saves immediately.
  */
 const POSITION_SAVE_DELAY_MS = 2000;
+
+/** How often the page read is written to the book note's `Progress` while reading continues. */
+const PROGRESS_WRITE_INTERVAL_MS = 3 * 60 * 1000;
 
 /** How long after restoring or following another device's position the reader's moves are not reading. */
 const PASSIVE_NAVIGATION_MS = 4000;
@@ -551,6 +556,9 @@ export class OmniBookReaderView extends FileView {
   private syncedPosition: { position: ReadingPosition; until: number } | null = null;
   /** The reader moved because the person read on (turned a page, scrolled, followed a link) since the last position save. */
   private readMovedSinceSave = false;
+  /** The book whose note's `Progress` is behind what was read here (written on close, backgrounding, every few minutes). */
+  private progressUnwritten: { file: TFile; page: string } | null = null;
+  private progressWriteTimer: number | null = null;
   /** Until then, navigation is the reader's own doing (restoring the saved place, following another device), not reading. */
   private passiveNavigationUntil = 0;
   private statsTimer: number | null = null;
@@ -2594,6 +2602,24 @@ export class OmniBookReaderView extends FileView {
     }, POSITION_SAVE_DELAY_MS);
   }
 
+  /**
+   * Writes the page read on this device into the book note's `Progress`, on whichever device the
+   * reading happens. Only after reading moved the position here, and only when the value changes.
+   */
+  writeProgress(): void {
+    if (this.progressTimer !== null) {
+      window.clearTimeout(this.progressTimer);
+      this.progressTimer = null;
+      this.saveCurrentPosition();
+    }
+    const pending = this.progressUnwritten;
+    if (!pending) return;
+    this.progressUnwritten = null;
+    void this.plugin.recordReadingProgress(pending.file, pending.page).catch((error: unknown) => {
+      console.error("[Omni Book Reader] Could not record reading progress in the book note", error);
+    });
+  }
+
   private saveCurrentPosition(): void {
     if (!this.bookState || !this.currentLocation.cfi) return;
     const synced = this.syncedPosition && Date.now() <= this.syncedPosition.until ? this.syncedPosition.position : null;
@@ -2603,6 +2629,7 @@ export class OmniBookReaderView extends FileView {
     // Only reading moves the position forward in time. Opening the book, a re-layout or following another
     // device leaves the saved position (and its time) alone, so it never overrides newer reading elsewhere.
     if (!this.readMovedSinceSave && !synced && stored) return;
+    const readHere = this.readMovedSinceSave;
     this.readMovedSinceSave = false;
     this.bookState.position = {
       cfi: this.currentLocation.cfi,
@@ -2610,6 +2637,8 @@ export class OmniBookReaderView extends FileView {
       updatedAt: synced?.updatedAt ?? Date.now(),
       ...(synced?.page ? { page: synced.page } : page ? { page } : {}),
     };
+    const savedPage = this.bookState.position.page;
+    if (readHere && this.file && savedPage) this.progressUnwritten = { file: this.file, page: savedPage };
     this.plugin.store.markChanged(0, "progress");
   }
 
@@ -2632,6 +2661,8 @@ export class OmniBookReaderView extends FileView {
     this.sessionReadingMs = 0;
     if (this.statsTimer !== null) window.clearInterval(this.statsTimer);
     this.statsTimer = window.setInterval(() => this.tickReadingStats(), 15000);
+    if (this.progressWriteTimer !== null) window.clearInterval(this.progressWriteTimer);
+    this.progressWriteTimer = window.setInterval(() => this.writeProgress(), PROGRESS_WRITE_INTERVAL_MS);
     this.plugin.store.markChanged(0, "progress");
     this.updateReadingStatsText();
   }
@@ -3108,6 +3139,9 @@ export class OmniBookReaderView extends FileView {
     this.nativeMenuTimer = null;
     if (invalidateLoad) this.loadGeneration += 1;
     this.saveCurrentPosition();
+    this.writeProgress();
+    if (this.progressWriteTimer !== null) window.clearInterval(this.progressWriteTimer);
+    this.progressWriteTimer = null;
     this.tickReadingStats();
     if (this.statsTimer !== null) window.clearInterval(this.statsTimer);
     this.statsTimer = null;

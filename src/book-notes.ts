@@ -21,6 +21,8 @@ const EDIT_DELAY_MS = 5_000;
 /** ...and reading progress at most this often. */
 const PROGRESS_DELAY_MS = 120_000;
 const QUOTES_KEY = "omni-book-reader-mod-generated-quotes";
+/** Per book, the time of the reading position whose page this device last wrote to `Progress`. */
+const PROGRESS_KEY = "omni-book-reader-mod-progress-written";
 
 interface QuoteRecord {
   /** Entries this device last wrote for the book; only these are ever removed. */
@@ -247,8 +249,13 @@ export class BookNoteUpdater {
         if (updated === null) report.quotesUnreadable.push(note.path);
         else next = updated;
       }
-      const page = state.position?.page;
-      if (page) next = setProgressInFrontmatter(next, progressValue(page));
+      // The device you read on writes `Progress` itself. Here, write it only for a reading position newer
+      // than the last one written from here, so an older page never replaces one another device just wrote.
+      const position = state.position;
+      if (position?.page && position.updatedAt > this.progressWrittenAt(file.path)) {
+        next = setProgressInFrontmatter(next, progressValue(position.page));
+        this.rememberProgressWritten(file.path, position.updatedAt);
+      }
       return next;
     });
     return JSON.stringify([state.annotationDocuments, state.noteLayout, state.colorOrder]) !== before;
@@ -279,6 +286,19 @@ export class BookNoteUpdater {
     }
     if (!wanted.length && !record.generated.length) return null;
     return mergeQuotes(current, wanted, record.generated);
+  }
+
+  private progressWrittenAt(path: string): number {
+    const value = this.host.device.load(PROGRESS_KEY);
+    const time = value && typeof value === "object" ? (value as Record<string, unknown>)[path] : undefined;
+    return typeof time === "number" ? time : 0;
+  }
+
+  private rememberProgressWritten(path: string, time: number): void {
+    const value = this.host.device.load(PROGRESS_KEY);
+    const records = value && typeof value === "object" && !Array.isArray(value) ? { ...(value as Record<string, number>) } : {};
+    records[path] = time;
+    this.host.device.save(PROGRESS_KEY, records);
   }
 
   private loadQuoteRecords(): Record<string, QuoteRecord> {

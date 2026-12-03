@@ -7,12 +7,12 @@ import { OMNI_BOOK_READER_VIEW_TYPE, OmniBookReaderView } from "./reader-view";
 import { ReadingSyncService } from "./reading-sync";
 import type { AppliedBookChange } from "./reading-sync-model";
 import { OmniBookReaderSettingTab } from "./settings-ui";
-import { BookNoteUpdater } from "./book-notes";
+import { BookNoteUpdater, setProgressInFrontmatter } from "./book-notes";
 import { IndexedDbBookStorage } from "./local-book-storage";
 import { ReaderDataStore, type DeviceStorage } from "./store";
 import { colorName, orderColors } from "./highlight-colors";
 import type { BookState, HighlightColor, ReaderSettings } from "./types";
-import { isValidCfi, normalizeVaultPath } from "./utils";
+import { isValidCfi, normalizeVaultPath, progressValue } from "./utils";
 
 function progressText(value: number): string {
   return `${Math.round(Math.min(1, Math.max(0, value)) * 100)}%`;
@@ -263,6 +263,9 @@ export default class OmniBookReaderPlugin extends Plugin {
         return;
       }
       // Mobile apps can be suspended or killed after backgrounding, so write pending progress right away.
+      for (const leaf of this.app.workspace.getLeavesOfType(OMNI_BOOK_READER_VIEW_TYPE)) {
+        if (leaf.view instanceof OmniBookReaderView) leaf.view.writeProgress();
+      }
       void this.store.flush();
       void this.readingSync.flush();
     });
@@ -416,6 +419,13 @@ export default class OmniBookReaderPlugin extends Plugin {
     if (report.quotesUnreadable.length) parts.push(`Could not read Quotes in ${report.quotesUnreadable.join(", ")}; write it as a list, one entry per line.`);
     if (report.withoutNote.length) parts.push(`No note found for ${report.withoutNote.length} ${report.withoutNote.length === 1 ? "book" : "books"}: ${report.withoutNote.join(", ")}.`);
     new Notice(parts.join(" "), 10000);
+  }
+
+  /** Sets the book note's `Progress` to the page read on this device. Writes nothing when it already says so. */
+  async recordReadingProgress(sourceFile: TFile, page: string): Promise<void> {
+    const note = this.findBookNote(sourceFile);
+    if (!note) return;
+    await this.annotationDocuments.updateNote(note, (content) => setProgressInFrontmatter(content, progressValue(page)));
   }
 
   /** Turns background tasks (book note updates) on or off for this device only. */
