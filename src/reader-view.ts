@@ -1,4 +1,4 @@
-import { isReadingMove } from "./reading-position";
+import { DURATION_PROPERTY, isReadingMove, parsePageCount, printedPage } from "./reading-position";
 import { Overlayer } from "foliate-js/overlayer.js";
 import { FootnoteHandler } from "foliate-js/footnotes.js";
 import {
@@ -589,6 +589,8 @@ export class OmniBookReaderView extends FileView {
   private layoutObserver: ResizeObserver | null = null;
   /** The part of the reader Obsidian mobile's navigation bar covers, as last applied (-1: not yet). */
   private bottomInset = -1;
+  /** The book's printed page count from its note's `Duration` property, when it has one. */
+  private pageCount: number | null = null;
   private layoutFrame: number | null = null;
   private wheelDelta = 0;
   private lastWheelTurnAt = 0;
@@ -635,6 +637,9 @@ export class OmniBookReaderView extends FileView {
     this.themeObserver = new MutationObserver(() => this.applySettings());
     this.themeObserver.observe(document.body, { attributes: true, attributeFilter: ["class"] });
     this.watchBottomBar();
+    this.registerEvent(this.app.metadataCache.on("changed", (file) => {
+      if (this.file && file.basename === this.file.basename) this.refreshPageCount();
+    }));
     if (this.file) void this.loadBook(this.file);
   }
 
@@ -1135,10 +1140,11 @@ export class OmniBookReaderView extends FileView {
   private buildPageJump(parent: HTMLElement): HTMLElement {
     const popover = parent.createDiv({ cls: "omni-book-reader-page-jump", attr: { role: "dialog", "aria-label": "Go to reading position" } });
     popover.createDiv({ cls: "omni-book-reader-page-jump-title", text: "Go to reading position" });
-    const input = popover.createEl("input", { type: "number", attr: { min: "1", step: "1", "aria-label": "Location number" } });
+    const input = popover.createEl("input", { type: "number", attr: { min: "1", step: "1", "aria-label": "Page number" } });
     const submit = popover.createEl("button", { cls: "mod-cta", text: "Go", attr: { type: "button" } });
     const go = (): void => {
-      const total = this.currentLocation.location?.total ?? 0;
+      // With a printed page count (`Duration`), pages are printed pages, as on the page button.
+      const total = this.pageCount ?? this.currentLocation.location?.total ?? 0;
       const requested = Math.round(Number(input.value));
       if (!this.reader || !total || !Number.isFinite(requested)) return;
       void this.reader.goToFraction(Math.min(1, Math.max(0, (requested - 1) / Math.max(1, total - 1))));
@@ -1371,6 +1377,7 @@ export class OmniBookReaderView extends FileView {
       this.renderHighlights();
       this.applySettings();
 
+      this.refreshPageCount();
       this.showLoading(
         "Restoring reading position…",
         0.9,
@@ -2583,13 +2590,27 @@ export class OmniBookReaderView extends FileView {
 
   /** The page shown in the reader: the publisher's page label when the EPUB has one, otherwise the location number. */
   /**
-   * The page number for `Progress`: the reader's own page count, the number on the page button
-   * ("400 / 650"). It is the same on every device and screen size. The printed page label is only used
-   * when the reader has no count yet.
+   * The printed page at the current position, for the page button and `Progress`: the EPUB's printed
+   * page label, else an estimate from `Duration`, else the reader's own page count.
    */
   private progressPage(): string {
     const location = this.currentLocation.location?.current;
-    return typeof location === "number" && location > 0 ? String(location) : this.currentPageLabel();
+    return printedPage({
+      label: formatLanguageValue(this.currentLocation.pageItem?.label),
+      fraction: this.currentLocation.fraction ?? 0,
+      pageCount: this.pageCount,
+      location: typeof location === "number" ? location : null,
+    });
+  }
+
+  /** Reads `Duration` from the book note (the printed page count), and shows the page again. */
+  private refreshPageCount(): void {
+    const note = this.file ? this.plugin.findBookNote(this.file) : null;
+    const frontmatter = note ? this.app.metadataCache.getFileCache(note)?.frontmatter : undefined;
+    const count = parsePageCount(frontmatter?.[DURATION_PROPERTY]);
+    if (count === this.pageCount) return;
+    this.pageCount = count;
+    if (this.currentLocation.cfi) this.showPage(this.currentLocation);
   }
 
   private currentPageLabel(): string {
@@ -2597,6 +2618,22 @@ export class OmniBookReaderView extends FileView {
     if (label) return label.slice(0, 50);
     const location = this.currentLocation.location?.current;
     return typeof location === "number" && location > 0 ? String(location) : "";
+  }
+
+  /** Shows the printed page (see `progressPage`) on the page button and in the location text. */
+  private showPage(location: FoliateLocation): void {
+    const page = this.progressPage();
+    const loc = location.location?.current;
+    const total = location.location?.total;
+    const printed = Boolean(formatLanguageValue(location.pageItem?.label) || this.pageCount);
+    const locationText = page && printed
+      ? `Page ${page}${this.pageCount ? ` of ${this.pageCount}` : ""}`
+      : loc && total ? `Page ${loc} / ${total}` : loc ? `Location ${loc}` : "";
+    this.locationTextEl?.setText(locationText);
+    this.pageButtonEl?.setText(page && printed
+      ? `p. ${page}${this.pageCount ? ` / ${this.pageCount}` : ""}`
+      : loc && total ? `${loc} / ${total}` : percentage(location.fraction ?? 0));
+    this.immersiveLocationEl?.setText(locationText || "Locating");
   }
 
   private onRelocate(location: FoliateLocation): void {
@@ -2609,17 +2646,7 @@ export class OmniBookReaderView extends FileView {
     this.sidebarProgressTextEl?.setText(percentage(fraction));
     const chapter = this.currentChapter();
     this.chapterEl?.setText(chapter);
-    const page = formatLanguageValue(location.pageItem?.label);
-    const loc = location.location?.current;
-    const total = location.location?.total;
-    const locationText = page
-      ? `Page ${page}`
-      : loc && total
-        ? `Page ${loc} / ${total}`
-        : loc ? `Location ${loc}` : "";
-    this.locationTextEl?.setText(locationText);
-    this.pageButtonEl?.setText(loc && total ? `${loc} / ${total}` : (page ? `Page ${page}` : percentage(fraction)));
-    this.immersiveLocationEl?.setText(locationText || "Locating");
+    this.showPage(location);
     this.updateCurrentToc(location.tocItem?.href);
     this.updateBookmarkButton();
     this.revealChrome();
