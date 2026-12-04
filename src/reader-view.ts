@@ -587,6 +587,8 @@ export class OmniBookReaderView extends FileView {
   private searchSession = new SearchSession();
   private themeObserver: MutationObserver | null = null;
   private layoutObserver: ResizeObserver | null = null;
+  /** The part of the reader Obsidian mobile's navigation bar covers, as last applied (-1: not yet). */
+  private bottomInset = -1;
   private layoutFrame: number | null = null;
   private wheelDelta = 0;
   private lastWheelTurnAt = 0;
@@ -632,6 +634,7 @@ export class OmniBookReaderView extends FileView {
     this.registerDomEvent(document, "fullscreenchange", () => this.handleFullscreenChange());
     this.themeObserver = new MutationObserver(() => this.applySettings());
     this.themeObserver.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    this.watchBottomBar();
     if (this.file) void this.loadBook(this.file);
   }
 
@@ -674,7 +677,29 @@ export class OmniBookReaderView extends FileView {
       const visible = bar && bar.isShown() && window.getComputedStyle(bar).visibility !== "hidden";
       inset = coveredBottom(root.getBoundingClientRect(), visible ? bar.getBoundingClientRect() : null);
     }
+    if (inset === this.bottomInset) return;
+    this.bottomInset = inset;
     root.setCssProps({ "--omni-navbar-inset": `${inset}px` });
+  }
+
+  /**
+   * Obsidian shows, hides and slides its mobile navigation bar on its own schedule (opening the app, tabs,
+   * the keyboard, scrolling), so measure again whenever it changes, and once a second as a fallback.
+   */
+  private watchBottomBar(): void {
+    if (!Platform.isMobile) return;
+    const update = (): void => this.updateBottomInset();
+    this.registerInterval(window.setInterval(update, 1000));
+    this.registerDomEvent(window, "resize", update);
+    this.registerDomEvent(document, "visibilitychange", update);
+    this.registerDomEvent(document, "transitionend", update, true);
+    this.registerEvent(this.app.workspace.on("layout-change", update));
+    this.registerEvent(this.app.workspace.on("active-leaf-change", update));
+    const observer = new MutationObserver(update);
+    observer.observe(document.body, { attributes: true, attributeFilter: ["class", "style"] });
+    const bar = document.querySelector(".mobile-navbar");
+    if (bar) observer.observe(bar, { attributes: true, attributeFilter: ["class", "style"] });
+    this.register(() => observer.disconnect());
   }
 
   applySettings(): void {
@@ -972,7 +997,8 @@ export class OmniBookReaderView extends FileView {
       });
     });
     this.layoutObserver.observe(readingArea);
-    this.registerDomEvent(window, "resize", () => this.updateBottomInset());
+    this.bottomInset = -1;
+    this.updateBottomInset();
     this.setSidebarOpen(this.sidebarOpen);
     this.activateTab(this.activeTab);
     this.applySettings();
