@@ -2556,6 +2556,16 @@ export class OmniBookReaderView extends FileView {
   }
 
   /** The page shown in the reader: the publisher's page label when the EPUB has one, otherwise the location number. */
+  /**
+   * The page number for `Progress`: the reader's own page count, the number on the page button
+   * ("400 / 650"). It is the same on every device and screen size. The printed page label is only used
+   * when the reader has no count yet.
+   */
+  private progressPage(): string {
+    const location = this.currentLocation.location?.current;
+    return typeof location === "number" && location > 0 ? String(location) : this.currentPageLabel();
+  }
+
   private currentPageLabel(): string {
     const label = formatLanguageValue(this.currentLocation.pageItem?.label);
     if (label) return label.slice(0, 50);
@@ -2624,7 +2634,7 @@ export class OmniBookReaderView extends FileView {
     if (!this.bookState || !this.currentLocation.cfi) return;
     const synced = this.syncedPosition && Date.now() <= this.syncedPosition.until ? this.syncedPosition.position : null;
     this.syncedPosition = null;
-    const page = this.currentPageLabel();
+    const page = this.progressPage();
     const stored = this.bookState.position;
     // Only reading moves the position forward in time. Opening the book, a re-layout or following another
     // device leaves the saved position (and its time) alone, so it never overrides newer reading elsewhere.
