@@ -1,7 +1,7 @@
 import { colorName, MARK_COLORS, toHighlightColor } from "./highlight-colors";
 import { App, Modal, Plugin, PluginSettingTab, Setting } from "obsidian";
-import type { SettingDefinitionItem } from "obsidian";
 import { DEFAULT_SETTINGS } from "./defaults";
+import { FoldingHeadings } from "./settings-headings";
 import type { ReaderSettings } from "./types";
 
 /** The shared palette as dropdown options (value → name). */
@@ -27,10 +27,34 @@ export interface SettingsHost {
   updateReaderSettings(patch: Partial<ReaderSettings>): void;
 }
 
-function renderSettings(
+/** A number setting whose current value shows under its name. */
+function addSlider(
+  parent: HTMLElement,
+  host: SettingsHost,
+  name: string,
+  key: "fontSizePercent" | "lineHeight" | "letterSpacing" | "paragraphSpacing" | "pageMargin",
+  [min, max, step]: [number, number, number],
+  format: (value: number) => string,
+  disabled: boolean,
+): void {
+  const setting = new Setting(parent).setName(name).setDesc(format(host.getReaderSettings()[key]));
+  setting.addSlider((slider) => slider
+    .setLimits(min, max, step)
+    .setValue(host.getReaderSettings()[key])
+    .setDisabled(disabled)
+    .onChange((value) => {
+      host.updateReaderSettings({ [key]: value });
+      setting.setDesc(format(value));
+    }));
+}
+
+/** The reading settings; the rarely needed ones go in `more`, which can be the same element. */
+function renderReading(
   container: HTMLElement,
+  more: HTMLElement,
   host: SettingsHost,
   fixedLayout: boolean,
+  redraw?: () => void,
 ): void {
   const get = (): ReaderSettings => host.getReaderSettings();
 
@@ -74,7 +98,7 @@ function renderSettings(
       .setValue(get().readerChromeAutoHide)
       .onChange((readerChromeAutoHide) => host.updateReaderSettings({ readerChromeAutoHide })));
 
-  new Setting(container)
+  new Setting(more)
     .setName("Interface density")
     .setDesc("Compact mode reduces decorative spacing without shrinking touch targets.")
     .addDropdown((dropdown) => dropdown
@@ -96,41 +120,10 @@ function renderSettings(
       .setDisabled(fixedLayout)
       .onChange((font) => host.updateReaderSettings({ font: font as ReaderSettings["font"] })));
 
-  new Setting(container)
-    .setName("Font size")
-    .setDesc(`${get().fontSizePercent}%`)
-    .addSlider((slider) => slider
-      .setLimits(80, 180, 5)
-      .setValue(get().fontSizePercent)
-      .setDisabled(fixedLayout)
-      .onChange((fontSizePercent) => host.updateReaderSettings({ fontSizePercent })));
-
-  new Setting(container)
-    .setName("Line height")
-    .setDesc(get().lineHeight.toFixed(2))
-    .addSlider((slider) => slider
-      .setLimits(1.2, 2.2, 0.1)
-      .setValue(get().lineHeight)
-      .setDisabled(fixedLayout)
-      .onChange((lineHeight) => host.updateReaderSettings({ lineHeight })));
-
-  new Setting(container)
-    .setName("Letter spacing")
-    .setDesc(`${get().letterSpacing.toFixed(2)}em`)
-    .addSlider((slider) => slider
-      .setLimits(-0.02, 0.12, 0.01)
-      .setValue(get().letterSpacing)
-      .setDisabled(fixedLayout)
-      .onChange((letterSpacing) => host.updateReaderSettings({ letterSpacing })));
-
-  new Setting(container)
-    .setName("Paragraph spacing")
-    .setDesc(`${get().paragraphSpacing.toFixed(2)}em`)
-    .addSlider((slider) => slider
-      .setLimits(0, 1.2, 0.05)
-      .setValue(get().paragraphSpacing)
-      .setDisabled(fixedLayout)
-      .onChange((paragraphSpacing) => host.updateReaderSettings({ paragraphSpacing })));
+  addSlider(container, host, "Font size", "fontSizePercent", [80, 180, 5], (value) => `${value}%`, fixedLayout);
+  addSlider(more, host, "Line height", "lineHeight", [1.2, 2.2, 0.1], (value) => value.toFixed(2), fixedLayout);
+  addSlider(more, host, "Letter spacing", "letterSpacing", [-0.02, 0.12, 0.01], (value) => `${value.toFixed(2)}em`, fixedLayout);
+  addSlider(more, host, "Paragraph spacing", "paragraphSpacing", [0, 1.2, 0.05], (value) => `${value.toFixed(2)}em`, fixedLayout);
 
   new Setting(container)
     .setName("Page width")
@@ -146,14 +139,7 @@ function renderSettings(
       .setDisabled(fixedLayout)
       .onChange((widthMode) => host.updateReaderSettings({ widthMode: widthMode as ReaderSettings["widthMode"] })));
 
-  new Setting(container)
-    .setName("Page margin")
-    .setDesc(`${get().pageMargin}px`)
-    .addSlider((slider) => slider
-      .setLimits(0, 80, 4)
-      .setValue(get().pageMargin)
-      .setDisabled(fixedLayout)
-      .onChange((pageMargin) => host.updateReaderSettings({ pageMargin })));
+  addSlider(more, host, "Page margin", "pageMargin", [0, 80, 4], (value) => `${value}px`, fixedLayout);
 
   new Setting(container)
     .setName("Comfortable typography")
@@ -161,18 +147,24 @@ function renderSettings(
     .addButton((button) => button
       .setButtonText("Restore comfortable defaults")
       .setDisabled(fixedLayout)
-      .onClick(() => host.updateReaderSettings({
-        font: "obsidian",
-        fontSizePercent: 100,
-        lineHeight: 1.7,
-        letterSpacing: 0.01,
-        paragraphSpacing: 0.65,
-        widthMode: "standard",
-        contentWidth: 720,
-        pageMargin: 48,
-      })));
+      .onClick(() => {
+        host.updateReaderSettings({
+          font: "obsidian",
+          fontSizePercent: 100,
+          lineHeight: 1.7,
+          letterSpacing: 0.01,
+          paragraphSpacing: 0.65,
+          widthMode: "standard",
+          contentWidth: 720,
+          pageMargin: 48,
+        });
+        redraw?.();
+      }));
+}
 
-  new Setting(container).setName("Annotation export").setHeading();
+/** The highlight settings; the rarely needed ones go in `more`, which can be the same element. */
+function renderHighlights(container: HTMLElement, more: HTMLElement, host: SettingsHost): void {
+  const get = (): ReaderSettings => host.getReaderSettings();
 
   new Setting(container)
     .setName("Default highlight color")
@@ -182,20 +174,19 @@ function renderSettings(
       .setValue(get().defaultHighlightColor)
       .onChange((defaultHighlightColor) => host.updateReaderSettings({ defaultHighlightColor: toHighlightColor(defaultHighlightColor) })));
 
-  new Setting(container)
+  new Setting(more)
     .setName("Merge adjacent highlights")
     .setDesc("Save adjacent selections with matching chapter, color, and style as one annotation.")
     .addToggle((toggle) => toggle
       .setValue(get().connectAdjacentHighlights)
       .onChange((connectAdjacentHighlights) => host.updateReaderSettings({ connectAdjacentHighlights })));
 
-  new Setting(container)
+  new Setting(more)
     .setName("Hide Android's text menu")
     .setDesc(HIDE_ANDROID_MENU_DESCRIPTION)
     .addToggle((toggle) => toggle
       .setValue(get().hideAndroidTextMenu)
       .onChange((hideAndroidTextMenu) => host.updateReaderSettings({ hideAndroidTextMenu })));
-
 }
 
 export class ReaderSettingsModal extends Modal {
@@ -211,7 +202,9 @@ export class ReaderSettingsModal extends Modal {
     this.modalEl.addClass("omni-book-reader-settings-modal");
     this.titleEl.setText("EPUB reading settings");
     this.contentEl.addClass("omni-book-reader-settings");
-    renderSettings(this.contentEl, this.host, this.fixedLayout);
+    renderReading(this.contentEl, this.contentEl, this.host, this.fixedLayout);
+    new Setting(this.contentEl).setName("Highlights").setHeading();
+    renderHighlights(this.contentEl, this.contentEl, this.host);
   }
 
   onClose(): void {
@@ -220,326 +213,57 @@ export class ReaderSettingsModal extends Modal {
 }
 
 export class OmniBookReaderSettingTab extends PluginSettingTab {
+  private readonly headings: FoldingHeadings;
+
   constructor(app: App, private readonly host: SettingsHost & BackgroundTasksHost & Plugin) {
     super(app, host);
-  }
-
-  getSettingDefinitions(): SettingDefinitionItem[] {
-    return [
-      {
-        type: "group",
-        heading: "Reading settings",
-        cls: "omni-book-reader-settings-page",
-        items: [
-          {
-            name: "Reading theme",
-            desc: "Follow Obsidian or choose a separate theme for ebooks.",
-            control: {
-              type: "dropdown",
-              key: "theme",
-              options: {
-                auto: "Follow Obsidian",
-                light: "Light",
-                dark: "Dark",
-                sepia: "Sepia",
-              },
-            },
-          },
-          {
-            name: "Reading layout",
-            desc: "Switch between paginated and continuous scrolling.",
-            control: {
-              type: "dropdown",
-              key: "layout",
-              options: {
-                paginated: "Paginated",
-                scrolled: "Continuous scroll",
-              },
-            },
-          },
-          {
-            name: "Tap to turn pages",
-            desc: "In paginated reading, click or tap the left half for the previous page and the right half for the next page on desktop and mobile.",
-            control: {
-              type: "toggle",
-              key: "tapToTurnPages",
-            },
-          },
-          {
-            name: "Auto-hide reader chrome",
-            desc: "Fade reader controls after navigation and reveal them during interaction.",
-            control: { type: "toggle", key: "readerChromeAutoHide" },
-          },
-          {
-            name: "Interface density",
-            desc: "Compact mode keeps full-size touch targets.",
-            control: {
-              type: "dropdown", key: "interfaceDensity",
-              options: { comfortable: "Comfortable", compact: "Compact" },
-            },
-          },
-          {
-            name: "Font",
-            desc: "Follow Obsidian for consistent typography, or keep the publisher's fonts.",
-            control: {
-              type: "dropdown",
-              key: "font",
-              options: {
-                obsidian: "Follow Obsidian",
-                publisher: "Publisher fonts",
-                serif: "Serif",
-                sans: "Sans serif",
-              },
-            },
-          },
-          {
-            name: "Font size",
-            control: {
-              type: "slider",
-              key: "fontSizePercent",
-              min: 80,
-              max: 180,
-              step: 5,
-              displayFormat: (value) => `${value}%`,
-            },
-          },
-          {
-            name: "Line height",
-            control: {
-              type: "slider",
-              key: "lineHeight",
-              min: 1.2,
-              max: 2.2,
-              step: 0.1,
-              displayFormat: (value) => value.toFixed(2),
-            },
-          },
-          {
-            name: "Letter spacing",
-            control: {
-              type: "slider",
-              key: "letterSpacing",
-              min: -0.02,
-              max: 0.12,
-              step: 0.01,
-              displayFormat: (value) => `${value.toFixed(2)}em`,
-            },
-          },
-          {
-            name: "Paragraph spacing",
-            control: {
-              type: "slider",
-              key: "paragraphSpacing",
-              min: 0,
-              max: 1.2,
-              step: 0.05,
-              displayFormat: (value) => `${value.toFixed(2)}em`,
-            },
-          },
-          {
-            name: "Page width",
-            desc: "Standard suits long-form reading; wide and full add space; edge removes page margins.",
-            control: {
-              type: "dropdown",
-              key: "widthMode",
-              options: {
-                standard: "Standard",
-                wide: "Wide",
-                full: "Full width",
-                edge: "Edge to edge",
-              },
-            },
-          },
-          {
-            name: "Page margin",
-            control: {
-              type: "slider",
-              key: "pageMargin",
-              min: 0,
-              max: 80,
-              step: 4,
-              displayFormat: (value) => `${value}px`,
-            },
-          },
-          {
-            name: "Comfortable typography",
-            desc: "Restore comfortable defaults for font, rhythm, content width, and page margins.",
-            action: () => {
-              this.host.updateReaderSettings({
-                font: "obsidian",
-                fontSizePercent: 100,
-                lineHeight: 1.7,
-                letterSpacing: 0.01,
-                paragraphSpacing: 0.65,
-                widthMode: "standard",
-                contentWidth: 720,
-                pageMargin: 48,
-              });
-            },
-          },
-        ],
-      },
-      {
-        type: "group",
-        heading: "Annotation export",
-        cls: "omni-book-reader-settings-page",
-        items: [
-          {
-            name: "Default highlight color",
-            control: {
-              type: "dropdown", key: "defaultHighlightColor",
-              options: PALETTE_OPTIONS,
-            },
-          },
-          {
-            name: "Merge adjacent highlights",
-            control: { type: "toggle", key: "connectAdjacentHighlights" },
-          },
-          {
-            name: "Hide Android's text menu",
-            desc: HIDE_ANDROID_MENU_DESCRIPTION,
-            control: { type: "toggle", key: "hideAndroidTextMenu" },
-          },
-        ],
-      },
-      {
-        type: "group",
-        heading: "Sync across devices",
-        cls: "omni-book-reader-settings-page",
-        items: [
-          {
-            name: "Sync reading data",
-            desc: SYNC_DESCRIPTION,
-            control: { type: "toggle", key: "syncEnabled" },
-          },
-          {
-            name: "Sync folder",
-            desc: SYNC_FOLDER_DESCRIPTION,
-            control: { type: "text", key: "syncFolder", placeholder: DEFAULT_SETTINGS.syncFolder },
-          },
-          {
-            name: "Run background tasks on this device",
-            desc: BACKGROUND_TASKS_DESCRIPTION,
-            control: { type: "toggle", key: "runBackgroundTasks" },
-          },
-        ],
-      },
-    ];
-  }
-
-  getControlValue(key: string): unknown {
-    const settings = this.host.getReaderSettings();
-    switch (key) {
-      case "theme": return settings.theme;
-      case "layout": return settings.layout;
-      case "tapToTurnPages": return settings.tapToTurnPages;
-      case "readerChromeAutoHide": return settings.readerChromeAutoHide;
-      case "interfaceDensity": return settings.interfaceDensity;
-      case "defaultHighlightColor": return settings.defaultHighlightColor;
-      case "defaultHighlightStyle": return settings.defaultHighlightStyle;
-      case "connectAdjacentHighlights": return settings.connectAdjacentHighlights;
-      case "hideAndroidTextMenu": return settings.hideAndroidTextMenu;
-      case "font": return settings.font;
-      case "fontSizePercent": return settings.fontSizePercent;
-      case "lineHeight": return settings.lineHeight;
-      case "letterSpacing": return settings.letterSpacing;
-      case "paragraphSpacing": return settings.paragraphSpacing;
-      case "widthMode": return settings.widthMode;
-      case "pageMargin": return settings.pageMargin;
-      case "syncEnabled": return settings.syncEnabled;
-      case "syncFolder": return settings.syncFolder;
-      case "runBackgroundTasks": return this.host.store.runBackgroundTasks;
-      default: return undefined;
-    }
-  }
-
-  setControlValue(key: string, value: unknown): void {
-    switch (key) {
-      case "theme":
-        if (value === "auto" || value === "light" || value === "dark" || value === "sepia") {
-          this.host.updateReaderSettings({ theme: value });
-        }
-        return;
-      case "layout":
-        if (value === "paginated" || value === "scrolled") this.host.updateReaderSettings({ layout: value });
-        return;
-      case "tapToTurnPages":
-        if (typeof value === "boolean") this.host.updateReaderSettings({ tapToTurnPages: value });
-        return;
-      case "readerChromeAutoHide":
-        if (typeof value === "boolean") this.host.updateReaderSettings({ readerChromeAutoHide: value });
-        return;
-      case "connectAdjacentHighlights":
-        if (typeof value === "boolean") this.host.updateReaderSettings({ connectAdjacentHighlights: value });
-        return;
-      case "hideAndroidTextMenu":
-        if (typeof value === "boolean") this.host.updateReaderSettings({ hideAndroidTextMenu: value });
-        return;
-      case "interfaceDensity":
-        if (value === "comfortable" || value === "compact") this.host.updateReaderSettings({ interfaceDensity: value });
-        return;
-      case "defaultHighlightColor":
-        if (typeof value === "string") this.host.updateReaderSettings({ defaultHighlightColor: toHighlightColor(value) });
-        return;
-      case "defaultHighlightStyle":
-        if (value === "highlight" || value === "underline" || value === "strikethrough" || value === "squiggly") this.host.updateReaderSettings({ defaultHighlightStyle: value });
-        return;
-      case "font":
-        if (value === "obsidian" || value === "publisher" || value === "serif" || value === "sans") {
-          this.host.updateReaderSettings({ font: value });
-        }
-        return;
-      case "widthMode":
-        if (value === "standard" || value === "wide" || value === "full" || value === "edge") {
-          this.host.updateReaderSettings({ widthMode: value });
-        }
-        return;
-      case "fontSizePercent":
-      case "lineHeight":
-      case "letterSpacing":
-      case "paragraphSpacing":
-      case "pageMargin":
-        if (typeof value === "number" && Number.isFinite(value)) this.host.updateReaderSettings({ [key]: value });
-        return;
-      case "syncEnabled":
-        if (typeof value === "boolean") this.host.updateReaderSettings({ syncEnabled: value });
-        return;
-      case "syncFolder":
-        if (typeof value === "string") this.host.updateReaderSettings({ syncFolder: value });
-        return;
-      case "runBackgroundTasks":
-        if (typeof value === "boolean") this.host.setRunBackgroundTasks(value);
-    }
+    this.headings = new FoldingHeadings(app);
   }
 
   display(): void {
-    this.renderLegacySettings();
+    this.draw();
   }
 
-  private renderLegacySettings(): void {
-    this.containerEl.empty();
-    this.containerEl.addClass("omni-book-reader-settings-page");
-    new Setting(this.containerEl).setName("Reading").setHeading();
-    renderSettings(this.containerEl, this.host, false);
-    new Setting(this.containerEl).setName("Sync across devices").setHeading();
-    new Setting(this.containerEl)
+  private draw(): void {
+    const { containerEl, headings, host } = this;
+    containerEl.empty();
+    containerEl.addClass("omni-book-reader-settings-page");
+    headings.begin(containerEl);
+
+    const device = headings.add(containerEl, "device", "This device", { desc: "Not synced, so each device can be set differently." });
+    new Setting(device)
+      .setName("Run background tasks on this device")
+      .setDesc(BACKGROUND_TASKS_DESCRIPTION)
+      .addToggle((toggle) => toggle
+        .setValue(host.store.runBackgroundTasks)
+        .onChange((value) => host.setRunBackgroundTasks(value)));
+
+    const reading = headings.add(containerEl, "reading", "Reading", { desc: "Also kept on each device, not synced." });
+    const readingMain = reading.createDiv();
+    renderReading(readingMain, headings.more(reading, "reading"), host, false, () => {
+      const scroller = containerEl.closest(".vertical-tab-content");
+      const top = scroller?.scrollTop ?? 0;
+      this.draw();
+      if (scroller) scroller.scrollTop = top;
+    });
+
+    const highlights = headings.add(containerEl, "highlights", "Highlights");
+    const highlightsMain = highlights.createDiv();
+    renderHighlights(highlightsMain, headings.more(highlights, "highlights"), host);
+
+    const sync = headings.add(containerEl, "sync", "Sync across devices");
+    new Setting(sync)
       .setName("Sync reading data")
       .setDesc(SYNC_DESCRIPTION)
       .addToggle((toggle) => toggle
-        .setValue(this.host.getReaderSettings().syncEnabled)
-        .onChange((syncEnabled) => this.host.updateReaderSettings({ syncEnabled })));
-    new Setting(this.containerEl)
+        .setValue(host.getReaderSettings().syncEnabled)
+        .onChange((syncEnabled) => host.updateReaderSettings({ syncEnabled })));
+    new Setting(headings.more(sync, "sync"))
       .setName("Sync folder")
       .setDesc(SYNC_FOLDER_DESCRIPTION)
       .addText((text) => text
         .setPlaceholder(DEFAULT_SETTINGS.syncFolder)
-        .setValue(this.host.getReaderSettings().syncFolder)
-        .onChange((syncFolder) => this.host.updateReaderSettings({ syncFolder })));
-    new Setting(this.containerEl)
-      .setName("Run background tasks on this device")
-      .setDesc(BACKGROUND_TASKS_DESCRIPTION)
-      .addToggle((toggle) => toggle
-        .setValue(this.host.store.runBackgroundTasks)
-        .onChange((value) => this.host.setRunBackgroundTasks(value)));
+        .setValue(host.getReaderSettings().syncFolder)
+        .onChange((syncFolder) => host.updateReaderSettings({ syncFolder })));
   }
 }

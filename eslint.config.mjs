@@ -17,6 +17,9 @@ export default defineConfig([
       },
     },
     rules: {
+      // The settings page folds, in the layout the owner uses in all their plugins. Obsidian draws
+      // tabs with getSettingDefinitions() itself, without folding, so settings search is given up.
+      "obsidianmd/settings-tab/prefer-setting-definitions": "off",
       "obsidianmd/ui/sentence-case": ["warn", {
         brands: [...DEFAULT_BRANDS, "Omni Book Reader", "ePub Reader"],
         acronyms: [...DEFAULT_ACRONYMS, "EPUB", "CFI"],

@@ -19,7 +19,7 @@ The plugin does not require a backend service. EPUB content, reading state, anno
 | Book notes | `src/book-notes.ts` | The background device's updates to book notes (callout, `Progress`, `Quotes`) after Obsidian Sync settles |
 | EPUB pipeline | `src/epub-loader.ts`, `src/epub-binary.ts`, `src/foliate-*.ts`, `src/blob-url-*.ts` | Load publications, normalize blob-backed resources, and adapt Foliate behavior for Obsidian desktop/mobile runtimes |
 | Safety boundary | `src/sanitizer.ts` | Remove executable or remote publication content before it enters the rendered document |
-| Layout and appearance | `src/reader-layout.ts`, `src/reader-style.ts`, `src/settings-ui.ts`, `styles.css` | Reader layout, publication CSS, user settings, and the plugin design system |
+| Layout and appearance | `src/reader-layout.ts`, `src/reader-style.ts`, `src/settings-ui.ts`, `src/settings-headings.ts`, `styles.css` | Reader layout, publication CSS, user settings (a page of folding headings, the same layout as the owner's other plugins; `tests/settings-screen.test.ts` lists every setting under its heading), and the plugin design system |
 | State | `src/store.ts`, `src/local-book-storage.ts`, `src/defaults.ts`, `src/types.ts`, `src/legacy-plugin-data.ts` | Schema, normalization, persistence, defaults, and migration from earlier plugin directories |
 | Exports | `src/annotation-documents.ts`, `src/chapter-export.ts`, `src/media-utils.ts` | Managed Markdown documents, chapter exports, images, filenames, and Vault writes |
 | Utilities | `src/search-session.ts`, `src/utils.ts` | Stale-search protection, identifiers, paths, and shared guards |
