@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ReaderDataStore, memoryDeviceStorage, mergeReaderData, normalizeReaderData, type BookStorage, type DataAdapter } from "../src/store";
+import { ReaderDataStore, memoryDeviceStorage, mergeReaderData, normalizeReaderData, type BookStorage, type DataAdapter, type DeviceStorage } from "../src/store";
 
 class CountingBooks implements BookStorage {
   value: unknown = null;
@@ -323,6 +323,21 @@ describe("data.json holds only shared settings", () => {
     const desktop = new ReaderDataStore(adapter, console.error, { defaultBackgroundTasks: true });
     await desktop.load();
     expect(desktop.runBackgroundTasks).toBe(true);
+  });
+
+  it("keeps a desktop's background-tasks switch off after a restart, and 1.1.45's stored `true` on", async () => {
+    const start = async (device: DeviceStorage, defaultBackgroundTasks: boolean) => {
+      const store = new ReaderDataStore(new MemoryAdapter(), console.error, { device, defaultBackgroundTasks });
+      await store.load();
+      return store;
+    };
+    const device = memoryDeviceStorage();
+    (await start(device, true)).setRunBackgroundTasks(false);
+    expect((await start(device, true)).runBackgroundTasks).toBe(false);
+
+    const phone = memoryDeviceStorage();
+    phone.save("omni-book-reader-mod-background-tasks", true);
+    expect((await start(phone, false)).runBackgroundTasks).toBe(true);
   });
 });
 

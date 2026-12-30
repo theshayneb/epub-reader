@@ -328,11 +328,15 @@ export function memoryBookStorage(): BookStorage {
   };
 }
 
+/** Like Obsidian's, removes the key for any falsy value, `false` included. */
 export function memoryDeviceStorage(): DeviceStorage {
   const values = new Map<string, unknown>();
   return {
     load: (key) => values.get(key) ?? null,
-    save: (key, value) => void values.set(key, value),
+    save: (key, value) => {
+      if (value) values.set(key, value);
+      else values.delete(key);
+    },
   };
 }
 
@@ -444,7 +448,9 @@ export class ReaderDataStore {
       this.deviceStorage.save(DEVICE_SETTINGS_KEY, this.device);
     }
     const background = this.deviceStorage.load(BACKGROUND_TASKS_KEY);
-    if (typeof background === "boolean") this.backgroundTasks = background;
+    // Up to 1.1.45 `true` was stored.
+    if (background === "on" || background === true) this.backgroundTasks = true;
+    else if (background === "off") this.backgroundTasks = false;
     const imported = this.deviceStorage.load(IMPORTED_LEGACY_KEY);
     this.importedLegacyDataPaths = Array.isArray(imported)
       ? imported.filter((path): path is string => typeof path === "string")
@@ -524,9 +530,10 @@ export class ReaderDataStore {
     return this.backgroundTasks;
   }
 
+  /** Stored as "on" or "off": Obsidian removes a stored `false`, so the switch came back on after a restart. */
   setRunBackgroundTasks(value: boolean): void {
     this.backgroundTasks = value;
-    this.deviceStorage.save(BACKGROUND_TASKS_KEY, value);
+    this.deviceStorage.save(BACKGROUND_TASKS_KEY, value ? "on" : "off");
   }
 
   updateSettings(patch: Partial<ReaderSettings>): ReaderSettings {
