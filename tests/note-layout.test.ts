@@ -118,7 +118,10 @@ describe("choosing a layout for a book", () => {
     const note = { path: "Test Book.md", extension: "md", basename: "Test Book", content };
     const vault = {
       getAbstractFileByPath: vi.fn(() => null),
-      modify: vi.fn(async (file: typeof note, next: string) => { file.content = next; }),
+      process: vi.fn(async (file: typeof note, change: (content: string) => string) => {
+        file.content = change(file.content);
+        return file.content;
+      }),
       cachedRead: vi.fn(async (file: typeof note) => file.content),
       getName: vi.fn(() => "Test Vault"),
     };
@@ -137,6 +140,17 @@ describe("choosing a layout for a book", () => {
     expect(book.noteLayout).toBe("by-color");
     expect(book.colorOrder).toEqual(["#83cb67"]);
     expect(note.content.indexOf("Green")).toBeLessThan(note.content.indexOf("Yellow"));
+  });
+
+  it("keeps what was written in the note while the question was open", async () => {
+    const { note, choose, service } = setup("My note.");
+    choose.mockImplementationOnce(async () => {
+      note.content = "My note.\n\nWritten meanwhile.";
+      return { layout: "by-color" as const, order: ["#83cb67"] };
+    });
+    await service.sync({ sourceFile, state: state(), title: "Test Book", author: "" });
+    expect(note.content).toContain("Written meanwhile.");
+    expect(note.content).toContain("Green");
   });
 
   it("follows a note already in the callout layout without asking", async () => {

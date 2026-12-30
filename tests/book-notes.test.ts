@@ -31,9 +31,12 @@ async function setup(note: string, runBackgroundTasks: boolean) {
   const vault = {
     getAbstractFileByPath: (path: string) => files.has(path) ? file(path) : null,
     cachedRead: async (item: TFile) => files.get(item.path) ?? "",
-    modify: async (item: TFile, content: string) => {
-      writes.push(item.path);
-      files.set(item.path, content);
+    process: async (item: TFile, change: (content: string) => string) => {
+      const before = files.get(item.path) ?? "";
+      const next = change(before);
+      if (next !== before) writes.push(item.path);
+      files.set(item.path, next);
+      return next;
     },
     getName: () => "Vault",
   };

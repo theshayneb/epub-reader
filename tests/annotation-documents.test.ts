@@ -41,7 +41,14 @@ function memoryVault() {
   const parent = (path: string) => entries.get(path.slice(0, Math.max(0, path.lastIndexOf("/"))));
   const vault = {
     getAbstractFileByPath: vi.fn((path: string) => entries.get(path) ?? null),
-    modify: vi.fn(async (file: Entry, content: string) => { file.content = content; }),
+    writes: [] as string[],
+    /** Like Obsidian's: one step, writing only a change. */
+    process: vi.fn(async (file: Entry, change: (content: string) => string) => {
+      const next = change(file.content ?? "");
+      if (next !== file.content) vault.writes.push(file.path);
+      file.content = next;
+      return next;
+    }),
     cachedRead: vi.fn(async (file: Entry) => file.content ?? ""),
     getName: vi.fn(() => "Test Vault"),
   };
@@ -165,7 +172,18 @@ describe("book note highlights", () => {
     expect(state.annotationDocuments).toMatchObject({ highlightPath: notePath, notePath });
 
     await service.sync({ sourceFile, state, title: "Test Book", author: "" });
-    expect(vault.modify).toHaveBeenCalledTimes(1);
+    expect(vault.writes).toEqual([notePath]);
+  });
+
+  it("keeps an edit that arrives while it is working", async () => {
+    const { entries, vault, service } = setup("Edited on another device\n");
+    // What Obsidian last read is older than what is on disk now.
+    vault.cachedRead.mockResolvedValue("Before the edit\n");
+    await service.sync({ sourceFile, state: bookState([highlight()]), title: "Test Book", author: "" });
+    await service.updateNote(entries.get(notePath) as unknown as TFile, (content) => `${content}Added\n`);
+    expect(entries.get(notePath)?.content).toContain("Edited on another device");
+    expect(entries.get(notePath)?.content).toContain("The highlighted source text");
+    expect(entries.get(notePath)?.content).toContain("Added");
   });
 
   it("reports a missing book note instead of writing anywhere else", async () => {
@@ -227,7 +245,7 @@ describe("book note highlights", () => {
     const { service, trash, addFile, vault } = setup("# Test Book\n");
     const companion = "Media/Books/Attachments/Test Book Notes.md";
     addFile(companion, "<!-- omni-book-reader:annotations:start -->\nx\n<!-- omni-book-reader:annotations:end -->\n");
-    vault.modify.mockRejectedValueOnce(new Error("disk full"));
+    vault.process.mockRejectedValueOnce(new Error("disk full"));
     const state = bookState([highlight()]);
 
     await expect(service.sync({ sourceFile, state, title: "Test Book", author: "" })).rejects.toThrow("disk full");

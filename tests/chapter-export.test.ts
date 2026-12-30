@@ -11,8 +11,10 @@ describe("chapter export", () => {
       create: vi.fn(async (path: string, content: string) => {
         entries.set(path, { path, extension: "md", content });
       }),
-      read: vi.fn(async (file: { content?: string }) => file.content ?? ""),
-      modify: vi.fn(async (file: { content?: string }, content: string) => { file.content = content; }),
+      process: vi.fn(async (file: { content?: string }, change: (content: string) => string) => {
+        file.content = change(file.content ?? "");
+        return file.content;
+      }),
     } as unknown as Vault;
     const sourceFile = {
       path: "Books/Test.epub",

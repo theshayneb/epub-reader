@@ -107,11 +107,8 @@ export async function exportChapterMarkdown(input: ChapterExportInput): Promise<
   ].filter(Boolean).join("\n\n");
   const outputPath = normalizePath(`${folder}/${chapterName}.md`);
   const existing = input.vault.getAbstractFileByPath(outputPath);
-  if (isFile(existing)) {
-    const current = await input.vault.read(existing);
-    const next = merge(current, generated);
-    if (next !== current) await input.vault.modify(existing, next);
-  } else if (existing) throw new Error(`The chapter export path is not a file: ${outputPath}`);
+  if (isFile(existing)) await input.vault.process(existing, (current) => merge(current, generated));
+  else if (existing) throw new Error(`The chapter export path is not a file: ${outputPath}`);
   else await input.vault.create(outputPath, merge("", generated));
   return outputPath;
 }

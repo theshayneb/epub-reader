@@ -518,10 +518,9 @@ export class AnnotationDocumentService {
         }
         const previous = input.state.annotationDocuments;
         const oldFiles = await this.oldDocumentFiles(input, previous, note.path);
-        const current = await this.vault.cachedRead(note);
         // The layout chosen for this book, else the one its note is already in
         // (so other devices follow the note), else ask once there is something to write.
-        let layout = input.state.noteLayout ?? detectNoteLayout(current);
+        let layout = input.state.noteLayout ?? detectNoteLayout(await this.vault.cachedRead(note));
         if (!layout && input.state.highlights.length) {
           const choice = await this.chooseLayout(input);
           layout = choice?.layout ?? "callout";
@@ -529,23 +528,26 @@ export class AnnotationDocumentService {
           input.state.noteSettingsUpdatedAt = Date.now();
         }
         if (layout) input.state.noteLayout = layout;
-        let next = layout === "by-color"
-          ? updateByColorRegion(current, renderByColorLines(
-            input.state.highlights,
-            input.sourceFile.path,
-            this.vault.getName(),
-            input.state.colorOrder,
-            input.state.colorNames,
-          ))
-          : updateHighlightsCallout(
-            replaceByColorRegionWithCallout(current),
-            renderHighlightLines(input.state.highlights, input.sourceFile.path, this.vault.getName()),
-          );
-        for (const file of oldFiles) {
-          const text = userContent(await this.vault.cachedRead(file));
-          if (text && !next.includes(text)) next = `${next.trimEnd()}\n\n${text}\n`;
-        }
-        if (next !== current) await this.vault.modify(note, next);
+        const oldTexts = await Promise.all(oldFiles.map(async (file) => userContent(await this.vault.cachedRead(file))));
+        // Built from the note as it is now: it may have changed since, notably while the layout was being chosen.
+        await this.vault.process(note, (current) => {
+          let next = layout === "by-color"
+            ? updateByColorRegion(current, renderByColorLines(
+              input.state.highlights,
+              input.sourceFile.path,
+              this.vault.getName(),
+              input.state.colorOrder,
+              input.state.colorNames,
+            ))
+            : updateHighlightsCallout(
+              replaceByColorRegionWithCallout(current),
+              renderHighlightLines(input.state.highlights, input.sourceFile.path, this.vault.getName()),
+            );
+          for (const text of oldTexts) {
+            if (text && !next.includes(text)) next = `${next.trimEnd()}\n\n${text}\n`;
+          }
+          return next;
+        });
         input.state.annotationDocuments = {
           highlightPath: note.path,
           notePath: note.path,
@@ -563,15 +565,14 @@ export class AnnotationDocumentService {
 
   /**
    * Rewrites a note with `transform`, in the same queue as the highlight writes so the two never
-   * overwrite each other. Writes nothing when the content is unchanged.
+   * overwrite each other, and in one step (`vault.process`), so an edit made elsewhere meanwhile is
+   * kept. Obsidian writes nothing when the content is unchanged.
    */
   updateNote(note: TFile, transform: (content: string) => string): Promise<void> {
     const job = this.writeChain
       .catch(() => undefined)
       .then(async () => {
-        const current = await this.vault.cachedRead(note);
-        const next = transform(current);
-        if (next !== current) await this.vault.modify(note, next);
+        await this.vault.process(note, transform);
       });
     this.writeChain = job.catch(() => undefined);
     return job;
@@ -589,12 +590,10 @@ export class AnnotationDocumentService {
         for (const path of paths) {
           const file = this.vault.getAbstractFileByPath(path);
           if (!isFile(file) || file.extension.toLowerCase() !== "md") continue;
-          const current = await this.vault.cachedRead(file);
           // Older links used `vault=` (reserved by Obsidian) and the original plugin's action.
-          const next = current
+          await this.vault.process(file, (current) => current
             .replace(/obsidian:\/\/omni-book-reader(?:-mod)?\?vault=/g, `obsidian://${PROTOCOL_ACTION}?sourceVault=`)
-            .replaceAll("obsidian://omni-book-reader?", `obsidian://${PROTOCOL_ACTION}?`);
-          if (next !== current) await this.vault.modify(file, next);
+            .replaceAll("obsidian://omni-book-reader?", `obsidian://${PROTOCOL_ACTION}?`));
         }
       });
     this.writeChain = job.catch(() => undefined);
